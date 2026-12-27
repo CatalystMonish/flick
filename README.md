@@ -7,7 +7,7 @@ Runs on the Claude plan you already have, or on an API key. Your voice never lea
 
 <p align="center"><code>macOS 26+</code> <code>Apple silicon</code> <code>Native Swift</code> <code>Local Whisper</code> <code>Claude plan or API key</code> <code>MIT</code></p>
 
-<p align="center"><a href="#install"><b>Install</b></a> · <a href="#what-you-can-say"><b>Commands</b></a> · <a href="#four-ways-to-use-it"><b>Modes</b></a> · <a href="#it-draws-on-your-screen"><b>Drawing</b></a> · <a href="#flick-and-openai-skydive-compared"><b>Skydive vs Flick</b></a> · <a href="#questions"><b>Questions</b></a></p>
+<p align="center"><a href="https://github.com/CatalystMonish/flick/releases/latest/download/Flick.dmg"><b>Download</b></a> · <a href="#install"><b>Install</b></a> · <a href="#what-you-can-say"><b>Commands</b></a> · <a href="#four-ways-to-use-it"><b>Modes</b></a> · <a href="#it-draws-on-your-screen"><b>Drawing</b></a> · <a href="#flick-and-openai-skydive-compared"><b>Skydive vs Flick</b></a> · <a href="#questions"><b>Questions</b></a></p>
 
 <p align="center"><img src="design/setup.webp" width="860" alt="Flick's guided setup: a flame that fills up as Claude, the Whisper voice model, the microphone and the permissions are connected"></p>
 
@@ -84,15 +84,10 @@ Ask where something is and Flick points at it instead of clicking it. Drawings s
 
 ## Install
 
-You need a Mac with Apple silicon, macOS 26 or newer, and [Xcode](https://apps.apple.com/app/xcode/id497799835). The command line tools alone are not enough. Flick is built and tested with Xcode 27.
+1. **[Download Flick for Mac](https://github.com/CatalystMonish/flick/releases/latest/download/Flick.dmg)**
+2. Drag Flick into Applications and open it.
 
-```bash
-git clone https://github.com/CatalystMonish/flick.git
-cd flick
-./package.sh
-cp -R build/Flick.app /Applications/
-open /Applications/Flick.app
-```
+It needs a Mac with Apple silicon and macOS 26 or newer. The app is signed and checked by Apple (notarized).
 
 Then a guided setup checks everything and connects what is missing. It also hums. There is a mute button.
 
@@ -102,6 +97,18 @@ Then a guided setup checks everything and connects what is missing. It also hums
 4. **Permissions.** Accessibility, so it can read windows, click and type. Screen Recording is optional.
 5. **Shortcut.** `⌃ Space` or `⌥ Space`, hold to speak or always listen.
 6. **Try it.** "Open Calculator."
+
+### Build it yourself
+
+You need [Xcode](https://apps.apple.com/app/xcode/id497799835). The command line tools alone are not enough. Flick is built and tested with Xcode 27.
+
+```bash
+git clone https://github.com/CatalystMonish/flick.git
+cd flick
+./package.sh
+cp -R build/Flick.app /Applications/
+open /Applications/Flick.app
+```
 
 Without an Apple Developer certificate, macOS treats every new build as a new app and asks for the permissions again.
 

@@ -21,10 +21,13 @@ if [[ ! build/Flick.icns -nt Resources/icon.png ]]; then
 fi
 cp Resources/mark.png $app/Contents/Resources/mark.png
 cp build/Flick.icns $app/Contents/Resources/Flick.icns
+cp LICENSE Vendor/LICENSE-whisper.cpp $app/Contents/Resources/
 strip -x $app/Contents/MacOS/Flick 2>/dev/null || true
 id=${id:--}
 # The hardened runtime only loads libraries from the same team, and without a certificate there is no team.
 [[ $id == - ]] && hard=() || hard=(--options runtime)
-codesign --force $hard --timestamp=none -s $id $app/Contents/Frameworks/whisper.framework
-codesign --force $hard --timestamp=none --entitlements Resources/Flick.entitlements -s $id $app
+# Apple only accepts releases with its own time stamp, which needs the internet.
+[[ -n $RELEASE ]] && stamp=--timestamp || stamp=--timestamp=none
+codesign --force $hard $stamp -s $id $app/Contents/Frameworks/whisper.framework
+codesign --force $hard $stamp --entitlements Resources/Flick.entitlements -s $id $app
 codesign --verify --strict $app && du -sh $app

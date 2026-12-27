@@ -32,7 +32,7 @@ With **Only when I say "Flick"** on, every sentence is sorted on the Mac:
 
 ## Build and test
 
-`./package.sh` builds and signs `build/Flick.app`. `./build.sh` only compiles.
+`./package.sh` builds and signs `build/Flick.app`. `./build.sh` only compiles. `./release.sh` makes the notarized `build/Flick.dmg` for the Releases page.
 
 ```bash
 F=build/Flick.app/Contents/MacOS/Flick
