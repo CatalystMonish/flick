@@ -481,7 +481,7 @@ struct TourView: View {
             VStack(spacing: 0) {
                 Need(name: "Accessibility", why: "Read windows, click and type", ok: c.access) { c.askAccess() }
                 Rectangle().fill(.white.opacity(0.08)).frame(height: 1)
-                Need(name: "Screen Recording", why: "Optional. See apps that have no readable text", ok: c.screen) { c.askScreen() }
+                Need(name: "Screen Recording", why: "Lets Claude see the window too, not only read it", ok: c.screen) { c.askScreen() }
             }
             if !c.access { Demo().padding(.top, 16) }
         }

@@ -89,12 +89,13 @@ enum Screen {
     }
 
     /// Picture of the front window, for apps that can't be read as text. Clicks on it use its own pixels.
-    static func picture(_ s: Snapshot, maxSide: CGFloat = 1280) async -> (jpeg: Data, scale: CGFloat)? {
-        guard CGPreflightScreenCaptureAccess(), s.frame.width > 1,
+    /// `sharp` is for small print: more than twice the detail, and three times the tokens.
+    static func picture(_ s: Snapshot, sharp: Bool = false) async -> (jpeg: Data, scale: CGFloat)? {
+        guard pretend == nil, CGPreflightScreenCaptureAccess(), s.frame.width > 1,
               let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true),
               let win = content.windows.filter({ $0.owningApplication?.processID == s.pid && $0.windowLayer == 0 })
                   .min(by: { distance($0.frame, s.frame) < distance($1.frame, s.frame) }) else { return nil }
-        let scale = min(1, maxSide / max(win.frame.width, win.frame.height))
+        let scale = min(sharp ? 2 : 1, (sharp ? 2200 : 1280) / max(win.frame.width, win.frame.height))
         let c = SCStreamConfiguration()
         c.width = Int(win.frame.width * scale); c.height = Int(win.frame.height * scale); c.showsCursor = false
         guard let img = try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: win), configuration: c),
@@ -145,6 +146,8 @@ private struct Reader {
     var busy = false
     var full = false
     var url = ""
+    /// Popovers and sheets that hang off a button, such as the share sheet. They lie on top and may reach past the window.
+    var over: [AXUIElement] = []
     let start = Date()
 
     init(app: NSRunningApplication) { self.app = app }
@@ -160,6 +163,8 @@ private struct Reader {
             title = win.string("AXTitle") ?? ""
             for c in win.elements("AXChildren") { walk(c, clip: frame, depth: 0) }
         }
+        let under = items.count
+        while !over.isEmpty { walk(over.removeFirst(), clip: .infinite, depth: 0) }
         // Open menus hang off the application, not the window.
         for c in root.elements("AXChildren") where c.string("AXRole") == "AXMenu" {
             walk(c, clip: .infinite, depth: 0)
@@ -168,6 +173,7 @@ private struct Reader {
         out += win == nil ? " (no window open)" : " | window \(title.isEmpty ? "untitled" : clean(title, 100))"
         if !url.isEmpty { out += "\nurl \(url.prefix(200))" }
         for (i, it) in items.enumerated() {
+            if i == under { out += "\non top of the window:" }
             out += "\n\(i + 1) \(it.role)"
             if !it.label.isEmpty { out += " \(it.label)" }
             if !it.value.isEmpty { out += " = \(it.value)" }
@@ -236,7 +242,12 @@ private struct Reader {
 
         let inner = sized && (axRole == "AXScrollArea" || axRole == "AXWebArea") ? clip.intersection(frame) : clip
         if !(listed && !label.isEmpty && role != "row" && role != "popup" && role != "menubutton" && role != "menuitem") {
-            for c in children(el, axRole, v[11]) { walk(c, clip: inner, depth: depth + 1) }
+            for c in children(el, axRole, v[11]) {
+                if depth > 0, c.string("AXRole") == "AXPopover" { over.append(c) } else { walk(c, clip: inner, depth: depth + 1) }
+            }
+        } else if url.isEmpty {
+            // The words of a labelled button are known, but something may have opened from it.
+            for c in v[11] as? [AXUIElement] ?? [] where c.string("AXRole") == "AXPopover" { over.append(c) }
         }
 
         // A row or unlabelled button takes its words from inside it.

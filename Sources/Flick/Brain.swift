@@ -97,13 +97,14 @@ enum Claude {
     static var installer = "set -o pipefail; curl -fsSL https://claude.ai/install.sh | bash"
 
     static let rules = """
-    You operate a Mac for the user, as fast as possible. You get a goal and the front window as text: one control per line, `id role label = value`.
+    You operate a Mac for the user, as fast as possible. You get a goal and the front window twice: as text, one control per line, `id role label = value`, and mostly also as a picture. The text is exact, so click by id. Use the picture for what the text leaves out: images, colors, games, what lies where, and controls without a name.
 
     Reply only with actions, one per line. No other words. Each line runs the moment you write it.
 
     open <app name, web address or file path>   waits until it is ready
     open <web address> in <browser>            only if the user wants a certain browser
-    click <id>    double <id>    right <id>     or x,y on a picture
+    click <id>    double <id>    right <id>     or, if it has no id, its x,y in the picture
+    click 640,410      x,y are pixels from the top left corner of the picture, at the middle of the thing. Never rows and columns
     click "<words>"    waits up to 10 seconds for the control with these words on it, then clicks it
     set <id> <text>    replace what a field holds, or set a slider to a number
     type <text>        type into whatever has focus. \\n is Return
@@ -115,8 +116,8 @@ enum Claude {
     until <text>       wait up to 10 seconds for text to appear, such as after loading
     wait <seconds> [text]    wait longer, up to 900. With text it goes on as soon as that shows
     see                get the updated window
-    look               get a picture of the window too. Only when the text is not enough
-    look screen        get a picture of the whole screen, to see or mark something outside the front window
+    look               get a sharper picture of the window, for small print
+    look screen        get a picture of the whole screen. Use it when something you expect is not in the window, such as another window or a dialog
     box <id> [words]         draw a box around something, for the user to see
     highlight <id> [words]   color it in, like a marker pen
     label <id> <words>       put a small label beside it
@@ -186,6 +187,8 @@ enum Claude {
         private let lock = NSLock()
         private var buf = Data(), line = "", errors = Data()
         private var out: AsyncThrowingStream<String, Error>.Continuation?
+        /// Tokens of the last reply: read (cached or not) and written.
+        private(set) var used = (fresh: 0, cached: 0, out: 0)
 
         init?(_ speed: Speed) {
             self.speed = speed
@@ -256,6 +259,10 @@ enum Claude {
                     line = String(line[line.index(after: nl)...])
                 }
             case "result":
+                if let u = o["usage"] as? [String: Any] {
+                    let n = { (k: String) in u[k] as? Int ?? 0 }
+                    used = (n("input_tokens") + n("cache_creation_input_tokens"), n("cache_read_input_tokens"), n("output_tokens"))
+                }
                 if o["is_error"] as? Bool == true {
                     let why = o["result"] as? String ?? (o["errors"] as? [String])?.first ?? "Claude returned an error"
                     out?.finish(throwing: Miss(why))

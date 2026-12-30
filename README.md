@@ -109,7 +109,7 @@ Then a guided setup checks everything and connects what is missing. It also hums
 1. **Claude.** Your plan or an API key.
 2. **Voice.** It looks for the Whisper model and downloads it if it isn't there: 574 MB, once. If the connection drops, it continues where it stopped.
 3. **Microphone.** Say hi and the flame dances.
-4. **Permissions.** Accessibility, so it can read windows, click and type. Screen Recording is optional.
+4. **Permissions.** Accessibility, so it can read windows, click and type. Screen Recording, so it can also see them. Without it Flick only reads the text.
 5. **Shortcut.** `⌃ Space` or `⌥ Space`, hold to speak or always listen.
 6. **Try it.** "Open Calculator."
 
@@ -147,7 +147,7 @@ Anthropic asks developers who build products on Claude to use API keys. Your use
 | **Open source** | Yes, MIT | No source published |
 | **Starts before you finish speaking** | Yes, with steps that hurt nobody | Yes |
 | **Your voice** | Becomes text on your Mac | Heard live by ChatGPT. OpenAI says it keeps no audio or video. |
-| **Your screen** | Read as text, with a picture only when needed | Live video in voice mode |
+| **Your screen** | The front window as text and a picture, once per step | Live video in voice mode |
 | **Draws on the screen** | Yes | Yes |
 | **Mac** | macOS 26, Apple silicon | macOS 26 |
 | **Windows** | No | Yes |
@@ -169,7 +169,7 @@ Yes, and open source under the MIT license. You only need a Claude plan or an AP
 In the EU, the UK and Switzerland, OpenAI includes it only in Business Premium seats, not in ChatGPT Pro. Flick has no such limit.
 
 **What does Claude get to see?**
-What you said as text, the text of the front window, and a picture of it if the text isn't enough. While it always listens, that is every sentence it hears. With "Only when I say Flick" on, it is what you say with the name, sentences that start like a command ("scroll down a bit"), and short replies right after an answer. Everything else is dropped on your Mac. Your voice itself never leaves it.
+What you said as text, and the front window as text and as a picture, once per step. Without Screen Recording it is only the text. While it always listens, that is every sentence it hears. With "Only when I say Flick" on, it is what you say with the name, sentences that start like a command ("scroll down a bit"), and short replies right after an answer. Everything else is dropped on your Mac. Your voice itself never leaves it.
 
 **What does it connect to?**
 Claude, and once Hugging Face for the voice model. If you let it install Claude Code, also claude.ai.

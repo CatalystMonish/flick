@@ -549,6 +549,34 @@ enum CLI {
                 let s = await Task.detached { Screen.read(who) }.value
                 if !rest.contains("--quiet") { print(s.text) }
                 print("== \(s.items.count) items, \(s.text.count) characters, \(s.ms) ms")
+            case "--shoot":
+                // Saves what Flick sees of an app, as text and as a picture: --shoot <folder> <name> <app or pid>
+                guard rest.count > 2, let who = NSWorkspace.shared.runningApplications.first(where: { $0.localizedName?.lowercased() == rest[2].lowercased() || String($0.processIdentifier) == rest[2] }) else { print("no app"); break }
+                Screen.wake(who); try? await Task.sleep(for: .milliseconds(400))
+                let s = await Task.detached { Screen.read(who) }.value, t = Date(), p = await Screen.picture(s), took = Int(Date().timeIntervalSince(t) * 1000)
+                try? p?.jpeg.write(to: URL(fileURLWithPath: "\(rest[0])/\(rest[1]).jpg"))
+                let o: [String: Any] = ["text": s.text, "scale": p?.scale ?? 0, "x": s.frame.minX, "y": s.frame.minY, "read": s.ms, "shot": took,
+                                        "items": s.items.map { ["label": $0.label, "role": $0.role, "x": $0.frame.minX, "y": $0.frame.minY, "w": $0.frame.width, "h": $0.frame.height] }]
+                try? JSONSerialization.data(withJSONObject: o).write(to: URL(fileURLWithPath: "\(rest[0])/\(rest[1]).json"))
+                print("\(rest[1]): \(s.items.count) items, \(s.text.count) characters in \(s.ms) ms, picture \((p?.jpeg.count ?? 0) / 1024) KB in \(took) ms")
+            case "--race":
+                // One question about a saved window: --race <folder> <name> <text|picture|both> <model> <goal>. Prints times, tokens and the reply.
+                guard rest.count > 4, let d = try? Data(contentsOf: URL(fileURLWithPath: "\(rest[0])/\(rest[1]).json")), let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
+                      let sp = Claude.Speed(rawValue: rest[3]), let s = Claude.Session(sp) else { print("{}"); break }
+                try? await Task.sleep(for: .seconds(3))
+                let words = o["text"] as? String ?? "", app = words.split(separator: "\n").first.map(String.init) ?? ""
+                let jpg = rest[2] == "text" ? nil : try? Data(contentsOf: URL(fileURLWithPath: "\(rest[0])/\(rest[1]).jpg"))
+                let t = Date(); var first = 0, said: [String] = []
+                do {
+                    for try await l in s.send("goal: \(rest[4])\n\n" + (rest[2] == "picture" ? app + "\n(only the picture this time)" : words), jpeg: jpg) {
+                        if said.isEmpty { first = Int(Date().timeIntervalSince(t) * 1000) }
+                        if !l.isEmpty { said.append(l) }
+                    }
+                } catch { said.append("error \(error)") }
+                let r: [String: Any] = ["shot": rest[1], "way": rest[2], "model": rest[3], "goal": rest[4], "first": first, "all": Int(Date().timeIntervalSince(t) * 1000),
+                                        "fresh": s.used.fresh, "cached": s.used.cached, "out": s.used.out, "said": said]
+                print(String(data: try! JSONSerialization.data(withJSONObject: r), encoding: .utf8)!)
+                s.close()
             case "--hear":
                 let v = Voice()
                 if let q = ProcessInfo.processInfo.environment["FLICK_SURE"].flatMap(Double.init) { Voice.enough = q; Voice.quickly = q <= 1 }

@@ -233,10 +233,12 @@ final class Agent {
                 jpeg = p.jpeg; scale = p.scale; origin = p.origin; whole = true
                 text += "\n\n(the picture shows the whole screen)" + (snap.map { "\n\n" + $0.text } ?? "")
             } else if let sn = snap {
-                // Nearly no text means a canvas app or a game. Send the picture right away instead of losing a turn.
-                if look || sn.items.count < 4, let p = await Screen.picture(sn) { jpeg = p.jpeg; scale = p.scale }
-                else if look { note += "\n(no picture: Screen Recording is off for Flick)" }
-                text += "\n\n" + sn.text
+                // Text and picture together: ids to click exactly, and eyes for what has no text. It costs 0.3 s and saves the extra round of asking for a picture.
+                // Something overheard gets its picture only once it turns out to be a request.
+                if look || turn > 1 || !overheard || sn.items.count < 4, let p = await Screen.picture(sn, sharp: look) {
+                    jpeg = p.jpeg; scale = p.scale; log("  picture \(p.jpeg.count / 1024) KB, \(ms(began))")
+                } else if look { note += "\n(no picture: Screen Recording is off for Flick)" }
+                text += (jpeg == nil ? "\n\n" : "\n\n(with a picture of this window)\n") + sn.text
             } else { text += "\n\n(no app in front)" }
             // Said while Claude was thinking or something was loading.
             if !extra.isEmpty { note += (note.isEmpty ? "" : "\n") + added(); log("  steered") }
