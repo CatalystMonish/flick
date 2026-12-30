@@ -9,6 +9,8 @@ enum Check {
     private static var bad = 0, n = 0
     private static func that(_ ok: Bool, _ what: @autoclosure () -> String) { n += 1; if !ok { bad += 1; print("FAIL", what()) } }
 
+    static func report() { print("\(n - bad) of \(n) right") }
+
     static func rules() {
         // Lines from Claude
         for (line, want) in [
@@ -31,6 +33,44 @@ enum Check {
             ("look", "look(all: false)"), ("look screen", "look(all: true)"), ("clear", "clear"),
             ("click 12", "click(Flick.Act.Spot.id(12), Flick.Act.Press.single)"), ("scroll down 4", #"scroll("down", Optional(4))"#),
         ] { let got = Act(line).map { "\($0)" } ?? "nothing"; that(got == want, "\(line)\n   got  \(got)\n   want \(want)") }
+        for (line, want) in [("wait 30", #"wait(30.0, "")"#), ("wait 120 Download complete", #"wait(120.0, "Download complete")"#), ("wait 9999", #"wait(900.0, "")"#),
+                             ("click \"WRITE ON\"", #"click(Flick.Act.Spot.named("WRITE ON"), Flick.Act.Press.single)"#)] {
+            let got = Act(line).map { "\($0)" } ?? "nothing"; that(got == want, "\(line)\n   got  \(got)\n   want \(want)")
+        }
+        that(Act("wait") == nil, "wait needs a time")
+
+        // Steps that are certain before the sentence is over. Finder, Safari, Music and Notes are on every Mac.
+        for (text, front, want) in [
+            ("go go to youtube and", "Safari", "open https://youtube.com in Safari"), ("open safari", "Finder", ""), ("open safari and", "Finder", "open Safari"), ("Open Safari, then", "Finder", "open Safari"), ("open", "Finder", ""),
+            ("Flick, open Safari and go to weather.com then check", "Finder", "open Safari|open https://weather.com in Safari"),
+            ("can you please open safari and go to youtube and", "Finder", "open Safari|open https://youtube.com in Safari"),
+            ("go to youtube and", "Safari", "open https://youtube.com in Safari"), ("go to youtube and", "Finder", ""), ("open youtube in safari and", "Finder", "open https://youtube.com in Safari"),
+            ("open notes from yesterday and", "Finder", ""), ("open notes and write", "Finder", "open Notes"), ("don't open safari and", "Finder", ""), ("how do I open safari and", "Finder", ""),
+            ("close safari and", "Finder", ""), ("send it and", "Mail", ""), ("open settings and", "Safari", ""), ("open a new tab and", "Safari", "key cmd+t"), ("open a new tab and", "Finder", ""),
+            ("scroll down and", "Safari", "scroll down"), ("scroll down to the reviews and", "Safari", ""), ("scroll to the bottom and", "Safari", "scroll bottom"), ("scroll all the way to the top and", "Safari", "scroll top"),
+            ("open the safari browser and", "Finder", "open Safari"), ("type open safari and", "Notes", ""), ("play safari and", "Finder", ""), ("open safari extensions and", "Finder", ""),
+        ] { let got = Early.read(text, front: front, ended: false).steps.map(\.line).joined(separator: "|"); that(got == want, "early: \(text)\n   got  \(got)\n   want \(want)") }
+        do {
+            // Word by word, as it is heard. Each step runs once, and only after it was heard the same way twice.
+            func run(_ parts: [String]) -> [String] { var e = Early(); return parts.flatMap { e.feed($0, front: "Finder").map(\.line) } }
+            that(run(["open", "open safari", "open safari and", "open safari and go", "open safari and go to", "open safari and go to weather.com", "open safari and go to weather.com then", "open safari and go to weather.com then check"]) == ["open Safari", "open https://weather.com in Safari"], "word by word")
+            that(run(["open safari and"]).isEmpty, "once is not enough")
+            that(run(["open safari and", "open notes and", "open safari and"]).isEmpty, "changing words do nothing")
+            that(run(["open safari and", "open safari and go", "open music and go to", "open music and go to youtube then", "open music and go to youtube then x"]) == ["open Safari"], "a word that changes later does nothing twice")
+            var e = Early(); that(e.feed("open safari", front: "Finder").isEmpty && e.feed("open safari", front: "Finder", still: true).map(\.line) == ["open Safari"], "a pause finishes it")
+            that(Early.covers("Open Safari and go to weather.com.", [.init(line: "open Safari", says: "", app: "Safari"), .init(line: "open https://weather.com in Safari", says: "", app: "Safari")].map { $0 }, front: "Finder"), "all done early")
+            that(!Early.covers("Open Safari and go to weather.com and check the rain", [.init(line: "open Safari", says: "", app: "Safari")], front: "Finder"), "more to do")
+            that(!Early.covers("Open Safari, no, Notes", [.init(line: "open Safari", says: "", app: "Safari")], front: "Finder"), "a change of mind goes to Claude")
+            var h = Early(); that(!h.wantsClaude("go to my github", front: "Finder") && h.wantsClaude("go to my github profile and open", front: "Finder") && !h.wantsClaude("go to my github profile and open the", front: "Finder"), "one head start")
+            var d = Early(); that(!d.wantsClaude("delete my last email and open the", front: "Mail") && !d.wantsClaude("send this to alex and open", front: "Mail"), "no head start for things that can't be undone")
+        }
+        for x in ["stop", "Stop.", "bro stop", "stop playing", "no no stop it", "That's wrong, stop.", "wait, stop the game", "Stop! Stop!"] { that(Gate.stops(x), "stop: \(x)") }
+        for x in ["stop the music", "don't stop", "when does it stop", "find the bus stop", "stop when you reach round five", "play it right"] { that(!Gate.stops(x), "not stop: \(x)") }
+        for x in ["play Krillion and win with the rarest words", "play every round of this game", "compare all these laptops", "write a reply to every email", "research flights to Lisbon"] { that(Claude.hard(x), "hard: \(x)") }
+        for x in ["open Chrome and go to weather.com", "play some music", "close all tabs", "scroll down", "what's the best price here", "turn the volume down and pause the music"] { that(!Claude.hard(x), "easy: \(x)") }
+        for x in ["play", "krillian", "keka", "bambu"] { that(Names.plain(x[...]) == (x == "play"), "ordinary word: \(x)") }
+        that(Claude.Speed.auto.first == .fast && Claude.Speed.careful.first == .careful, "auto starts fast")
+
         for x in ["box here", "drag 12", "drag 100,200", "drag 12 by 40", "label", "write"] { that(Act(x) == nil, "\(x) should not be an action") }
 
         // Clearing without Claude
@@ -67,11 +107,27 @@ enum Check {
         hear("Stop.", true, .working, .stop); hear("Stop listening.", true, .idle, .sleep)
         hear("Yes.", true, .confirming, .yes); hear("Yes.", false, .confirming, .ignore); hear("No.", true, .confirming, .no)
         hear("The second one.", true, .asking, .answer("The second one.")); hear("The other window.", true, .working, .command("The other window."))
+        // A yes or no on the screen: more ways to agree, and talk about something else leaves the question up
+        for x in ["Yeah, send it please.", "yeah do it bro", "Yes. Send it.", "Okay, go ahead", "Sure, yes"] { hear(x, true, .confirming, .yes) }
+        for x in ["No thanks", "no, don't send it", "Nah", "not yet"] { hear(x, true, .confirming, .no) }
+        for x in ["Yes, he said.", "Okay so I was telling him", "what's for dinner", "Thank you."] { hear(x, true, .confirming, .ignore) }
+        hear("No, make it Friday.", true, .confirming, .command("No, make it Friday.")); hear("Change it to Alex", false, .confirming, .ignore)
+        // Pauses: two parts either side of a cough, and a cough alone
+        var r = Room(), seen: [String] = []
+        func feed(_ secs: Double, _ amp: Float) { for _ in 0..<Int(secs / 0.02) { switch r.feed((0..<320).map { _ in Float.random(in: -amp...amp) }) { case .began: seen.append("began"); case .ended: seen.append("ended"); case .nothing: seen.append("nothing"); case .quiet: break } } }
+        feed(1, 0.002); feed(1.5, 0.12); feed(1, 0.002); feed(0.15, 0.12); feed(1.2, 0.002)
+        that(seen.count == 4 && seen[1] == "ended" && seen[2] == "began", "a sentence and a cough gave \(seen)")
+        // Names for Whisper
+        let m = Memory("You asked me to remember\n- You want only the app named \"IINA\" for films.\n- Your accountant is Alex Novak and acornworks.studio is yours.\n- You never want Tuesday calls.")
+        let l = Names.list(m, apps: ["Bambu Studio", "Keka"])
+        that(["Flick", "IINA", "Alex Novak", "acornworks.studio", "Bambu Studio", "Keka"].allSatisfy(l.contains), "names missing from \(l)")
+        that(!l.contains("You") && !l.contains("Tuesday") && !l.contains("The"), "ordinary words among the names \(l)")
+
         for x in ["Hmm.", "Uh", "you", ".", "", "Mm"] { hear(x, true, .idle, .ignore) }
         var g = Gate(); g.all = true; _ = g.judge("Flick, open Safari", loud: 0.2, .idle)
         that(g.judge("Scroll down", loud: 0.03, .idle) == .command("Scroll down"), "a quiet voice also counts when alone")
         g.all = false; that(g.judge("Scroll down", loud: 0.03, .idle) == .ignore, "a far voice is dropped again with the switch off")
-        print("\(n - bad) of \(n) right")
+
     }
 
     // MARK: On the screen, in a window of its own
@@ -315,5 +371,80 @@ enum Check {
         c.signIn(); that(c.signingIn != nil, "sign-in started"); await wait(900); await c.ask(); that(c.claude && c.planName == "your Pro plan" && c.signingIn == nil, "signed in: \(c.planName)")
         UserDefaults.standard.removePersistentDomain(forName: "flick.test")
         print("\(n - bad) of \(n) right")
+    }
+
+    // MARK: Long tasks, with a stand-in for Claude and one for the screen
+
+    private final class Actor_: Talk, @unchecked Sendable {
+        let speed: Claude.Speed; var alive = true
+        static var said: [(Claude.Speed, String)] = [], play: (Claude.Speed, Int) -> String = { _, _ in "done" }
+        private var turn = 0, out: AsyncThrowingStream<String, Error>.Continuation?
+        init(_ s: Claude.Speed) { speed = s }
+        func send(_ text: String, jpeg: Data?) -> AsyncThrowingStream<String, Error> {
+            Actor_.said.append((speed, text)); turn += 1
+            let lines = Actor_.play(speed, turn).split(separator: "\n").map(String.init)
+            return AsyncThrowingStream { c in
+                out = c
+                Task { for l in lines { try? await Task.sleep(for: .milliseconds(30)); c.yield(l) }; c.finish() }
+            }
+        }
+        func close() { alive = false; out?.finish(throwing: Miss("cut off")) }
+    }
+
+    static func tasks() async {
+        func page(_ url: String, _ tabs: Int = 2) -> Snapshot { Snapshot(app: .current, window: nil, frame: .init(x: 0, y: 0, width: 800, height: 600), items: (0..<tabs).map { Item(el: AXUIElementCreateSystemWide(), role: "tab", label: "tab \($0)", value: "", marks: "", frame: .zero) } , text: "url \(url)", url: url, busy: false, ms: 1) }
+        var now = page("https://game.example/play")
+        Screen.pretend = { var s = now; s.at = Date(); return s }; Hands.testing = true
+        Claude.stand = { Actor_($0) }; Hands.touched = .distantPast
+        func fresh(_ s: Claude.Speed, _ play: @escaping (Claude.Speed, Int) -> String) -> Agent { let a = Agent(); a.speed = s; Actor_.said = []; Actor_.play = play; now = page("https://game.example/play"); Hands.touched = .distantPast; return a }
+        func result(_ a: Agent, _ g: String, known: String? = nil) -> Task<String, Never> { Task { do { return try await a.run(g, known: known) ?? "nothing" } catch { return "error: \((error as? Miss)?.why ?? "\(error)")" } } }
+        func pause(_ ms: Int) async { try? await Task.sleep(for: .milliseconds(ms)) }
+
+        // The user closes the game. It must stop, say so, and not take another step.
+        var a = fresh(.fast) { _, _ in "wait 0.2\nwait 0.2\nsee" }
+        var r = result(a, "keep going"); await pause(900)
+        that(Actor_.said.count > 1, "it plays"); Hands.touched = Date(); now = page("https://mail.example/", 1)
+        var t = Date(); var got = await r.value
+        that(got.contains("You left the page") && Date().timeIntervalSince(t) < 1.2, "closing the tab stops it: \(got) after \(Date().timeIntervalSince(t)) s")
+        var n = Actor_.said.count; await pause(500); that(Actor_.said.count == n, "and it stays stopped")
+        // In the middle of a long wait too
+        a = fresh(.fast) { _, _ in "wait 60" }; r = result(a, "wait for it"); await pause(500); Hands.touched = Date(); now = page("https://mail.example/", 1); t = Date(); got = await r.value
+        that(got.contains("You left the page") && Date().timeIntervalSince(t) < 1.2, "also while waiting: \(got)")
+        // Another tab of the same site is in front now
+        a = fresh(.fast) { _, _ in "wait 60" }; r = result(a, "wait for it"); await pause(500); Hands.touched = Date(); now = page("https://game.example/packs", 1); got = await r.value
+        that(got.contains("You left the page"), "a closed tab with the same site behind it: \(got)")
+        // An ad opens by itself: go back and carry on
+        a = fresh(.fast) { _, n in n < 3 ? "wait 0.2\nsee" : "done finished" }; r = result(a, "keep going"); await pause(150); now = page("https://ads.example/", 3); got = await r.value
+        that(got == "finished" && Actor_.said.contains { $0.1.contains("the page went from game.example to ads.example") }, "an ad doesn't stop it: \(got)")
+        // The user clicks something on the page itself, or closes some other tab
+        a = fresh(.fast) { _, n in n < 4 ? "wait 0.2\nsee" : "done finished" }; r = result(a, "keep going"); await pause(200); Hands.touched = Date(); now = page("https://game.example/play", 1); got = await r.value
+        that(got == "finished", "touching the page isn't leaving it: \(got)")
+
+        // A correction gets through during a long wait, and is kept for a model that takes over
+        a = fresh(.fast) { _, n in n == 1 ? "wait 60\nclick 1" : "done ok" }; r = result(a, "keep going"); await pause(400); t = Date(); a.steer("use rare words", also: "use rear words"); got = await r.value
+        that(got == "ok" && Date().timeIntervalSince(t) < 0.8 && Actor_.said.last!.1.contains("the user just added: use rare words (another listener heard: “use rear words”)"), "correction: \(got) after \(Date().timeIntervalSince(t)) s")
+        // While the user speaks the hands stay still
+        a = fresh(.fast) { _, n in n == 1 ? "wait 0.1\nwait 0.1\nwait 0.1" : "done ok" }; t = Date(); r = result(a, "keep going"); a.quiet(); await pause(300); a.quiet(); got = await r.value
+        that(got == "ok" && Date().timeIntervalSince(t) > 1.1, "it holds still while the user speaks: \(Date().timeIntervalSince(t)) s")
+
+        // Two models
+        a = fresh(.auto) { s, _ in s == .fast ? "strong" : "done by the strong one" }; got = await result(a, "sort out this mess").value
+        that(got == "by the strong one" && Actor_.said.map(\.0) == [.fast, .careful] && Actor_.said[1].1.contains("a faster model started on this"), "the fast one hands over: \(got) \(Actor_.said.map(\.0))")
+        a = fresh(.auto) { s, _ in "done \(s)" }; got = await result(a, "win this game").value; that(got == "careful" && Actor_.said.count == 1, "hard from the start: \(got)")
+        a = fresh(.auto) { s, _ in "done \(s)" }; got = await result(a, "press the blue button").value; that(got == "fast", "easy stays fast: \(got)")
+        a = fresh(.auto) { s, _ in s == .fast ? "click 99" : "done fixed" }; got = await result(a, "press the blue button").value; that(got == "fixed" && Actor_.said.filter { $0.0 == .fast }.count == 3, "stuck, so the strong one takes over: \(got)")
+        a = fresh(.fast) { _, n in n == 1 ? "strong" : "done alone" }; got = await result(a, "x").value; that(got == "alone" && Actor_.said.allSatisfy { $0.0 == .fast }, "only Auto changes models: \(got)")
+
+        // The first half of a sentence
+        a = fresh(.auto) { _, n in n == 1 ? "scroll down\nclick 1\ntype hello\nsee" : "done all of it" }; a.headStart("go to my profile and open"); await pause(400)
+        got = await result(a, "go to my profile and open the first one").value
+        that(got == "all of it" && Actor_.said[0].1.contains("still speaking") && Actor_.said[1].1.contains("goal: go to my profile and open the first one"), "head start: \(got)")
+        that(!Actor_.said[1].1.contains("click 1") && !Actor_.said[1].1.contains("type hello"), "a head start never clicks or types")
+        a = fresh(.auto) { _, _ in "done asked" }; a.early("wait 0.1"); got = await result(a, "open it", known: "Opened it.").value
+        that(got == "Opened it." && Actor_.said.isEmpty, "nothing left to ask Claude: \(got)")
+        a = fresh(.auto) { _, _ in "done asked" }; a.early("click 99"); got = await result(a, "open it", known: "Opened it.").value
+        that(got == "asked", "an early step that failed goes to Claude: \(got)")
+
+        Screen.pretend = nil; Hands.testing = false; Claude.stand = nil; Hands.touched = nil
     }
 }

@@ -18,7 +18,8 @@ You can't. Skydive is OpenAI's voice control for the computer, and it is part of
 - **Your Claude plan is enough.** Pro, Max, Ultra or Team through Claude Code, or an API key. No second subscription.
 - **Works in the EU, the UK and Switzerland.** Everywhere Claude does.
 - **Private.** Whisper turns your voice into text on your Mac. No Flick server, no account, no tracking.
-- **Fast.** Claude, the window and the speech model get ready while you are still talking. Every step runs the moment Claude has written it.
+- **It starts before you finish.** Say "Open Safari and go to weather.com, then check if it will rain" and Safari is open while you are still talking.
+- **Fast.** Your words are text about 0.75 seconds after you stop. Every step runs the moment Claude has written it.
 - **Tiny and native.** A 10 MB Swift app. No Electron, no Python, one dependency.
 
 ## What you can say
@@ -26,6 +27,7 @@ You can't. Skydive is OpenAI's voice control for the computer, and it is part of
 | | Say or type |
 |---|---|
 | **Open things** | "Open Calculator" · "Open github.com in Safari" · "Open my Downloads folder" |
+| **Long tasks** | "Play this game until the last round" · "Go through every email from today and list what needs a reply" |
 | **Get things done** | "Find a flight to Lisbon on Friday" · "Add 12 and 34 in Calculator" · "Make a note called Groceries with milk, eggs and coffee" |
 | **Write** | "Reply to Alex that Thursday works" · "Make this title shorter" · "Fill in this form with my work address" |
 | **Click, scroll and drag** | "Press Export" · "Scroll to the bottom" · "Drag this file into Invoices" · "Set the volume slider to 30" |
@@ -34,7 +36,7 @@ You can't. Skydive is OpenAI's voice control for the computer, and it is part of
 | **Mark things** | "Highlight every date" · "Box the cheapest one" · "Write that down top right" |
 | **Go on from there** | "The other one" · "Try that again" · "Make it shorter" |
 | **Remember** | "Remember that Alex is my accountant" · "From now on, save invoices in Documents" · "Forget that" |
-| **Stop** | "Stop" · "Clear the screen" · "Stop listening" · or press `esc` |
+| **Stop or change** | "Stop" · "No, the other one" · "Clear the screen" · "Stop listening" · press `esc` · or close the page it is working on |
 
 Sending, deleting and paying are different: Flick asks first and tells you exactly what will happen.
 
@@ -57,8 +59,9 @@ Already have Skydive? It uses `⌃ Space` too. Switch Flick to `⌥ Space` in th
 
 | | Model | |
 |---|---|---|
+| **Auto** | Claude Haiku 5.5, then Opus 5.6 | The default. Haiku starts at once. Opus does the hard tasks and helps when Haiku is stuck. |
 | **Fast** | Claude Haiku 5.5 | Quick, simple steps |
-| **Balanced** | Claude Sonnet 5.6 | The default |
+| **Balanced** | Claude Sonnet 5.6 | In between |
 | **Careful** | Claude Opus 5.6 | Long or tricky tasks |
 
 ## It draws on your screen
@@ -71,8 +74,20 @@ Ask where something is and Flick points at it instead of clicking it. Drawings s
 | **Boxes.** "Where do I change the bank account?" | **Notes.** "Sum this up and leave me a note" |
 | <img src="design/box.png" alt="Flick draws a box around the row to click"> | <img src="design/note.png" alt="Flick leaves a note with a short summary on the screen"> |
 
+## It acts while you are still talking
+
+Two listeners work side by side, both on your Mac. The Mac's own dictation writes each word about a third of a second after you say it. Whisper listens to the whole sentence and has the last word. If they disagree about a name, Claude sees both versions and works it out.
+
+- **Only steps that hurt nobody run early:** opening apps and pages, new tabs and scrolling. Typing, clicking, closing, sending and deleting wait for the whole sentence.
+- **Change your mind.** "Open Safari, no, open Notes" ends in Notes.
+- **Your voice comes first.** Speak during a task and its hands stay still for a moment, so your correction comes first. "Stop" also works over music and game sounds.
+- **Closing the page means stop.** Flick never opens it again by itself.
+- **Pauses are fine.** Think for a second in the middle of a sentence and it stays one command.
+
 ## Everything else it does
 
+- **It keeps going.** Games, lists and other long tasks run by themselves, up to 1000 steps. If it repeats the same step without getting anywhere, it stops and says so.
+- **It knows your names.** The apps on your Mac, and the people and projects in its memory, help it hear them right.
 - **Its own cursor.** An orange pointer shows what it clicks. Yours goes back to where it was.
 - **Real dragging and scrolling.** Files, sliders and long pages. It checks that something really moved, and tells you when it didn't.
 - **It follows the conversation.** It knows your last 10 requests and forgets them after 30 quiet minutes. They are never saved to disk.
@@ -130,6 +145,7 @@ Anthropic asks developers who build products on Claude to use API keys. Your use
 | **Costs** | Free, plus your Claude plan or API use | ChatGPT Pro or a Business Premium seat |
 | **EU, UK, Switzerland** | Yes | Only with Business Premium |
 | **Open source** | Yes, MIT | No source published |
+| **Starts before you finish speaking** | Yes, with steps that hurt nobody | Yes |
 | **Your voice** | Becomes text on your Mac | Heard live by ChatGPT. OpenAI says it keeps no audio or video. |
 | **Your screen** | Read as text, with a picture only when needed | Live video in voice mode |
 | **Draws on the screen** | Yes | Yes |

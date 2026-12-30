@@ -4,10 +4,10 @@ import Carbon.HIToolbox
 
 /// One line from Claude, for example `click 12` or `type hello`.
 enum Act {
-    enum Spot { case id(Int), point(CGPoint) }
+    enum Spot { case id(Int), point(CGPoint), named(String) }
     enum Press { case single, double, right }
     case open(String), click(Spot, Press), type(String), set(Int, String), key(String), menu(String)
-    case scroll(String, Int?), until(String), look(all: Bool), see, ask(String), done(String), ignore
+    case scroll(String, Int?), until(String), wait(Double, String), look(all: Bool), see, strong, ask(String), done(String), ignore
     enum Goal { case spot(Spot), by(CGSize) }
     case drag(Spot, Goal)
     /// Something to point out: one or more controls, some words inside one, or an area on a picture.
@@ -24,7 +24,9 @@ enum Act {
         switch verb {
         case "open" where !arg.isEmpty: self = .open(arg)
         case "click", "double", "right":
-            guard let spot = Act.spot(arg) else { return nil }
+            // `click "Next"` finds the control by its words, so a button that isn't there yet can still be named.
+            let words = arg.firstMatch(of: #/^["“](.+)["”]$/#).map { String($0.1) }
+            guard let spot = words.map({ Spot.named($0) }) ?? Act.spot(arg) else { return nil }
             self = .click(spot, verb == "double" ? .double : verb == "right" ? .right : .single)
         case "type" where !rest.isEmpty: self = .type(rest.replacingOccurrences(of: "\\n", with: "\n"))
         case "set":
@@ -37,6 +39,11 @@ enum Act {
             let p = arg.split(separator: " ")
             self = .scroll(p.first.map { $0.lowercased() } ?? "down", p.count > 1 ? Int(p[1]) : nil)
         case "until" where !arg.isEmpty: self = .until(arg.trimmingCharacters(in: CharacterSet(charactersIn: "\"")))
+        case "wait":
+            // `wait 30`, or `wait 120 Download complete` to go on as soon as that shows.
+            let p = arg.split(separator: " ", maxSplits: 1)
+            guard let n = p.first.flatMap({ Double($0.trimmingCharacters(in: CharacterSet(charactersIn: "s"))) }), n > 0 else { return nil }
+            self = .wait(min(n, 900), p.count > 1 ? p[1].trimmingCharacters(in: CharacterSet(charactersIn: "\" ")) : "")
         case "look": self = .look(all: arg.lowercased().hasPrefix("screen"))
         case "drag":
             guard let m = arg.firstMatch(of: #/^(\d+(?:\s*,\s*\d+)?)(?:\s+|(?=[->]))(to|by|->|>)?\s*(-?\d+(?:\s*,\s*-?\d+)?)$/#.ignoresCase()), let from = Act.spot(String(m.1)) else { return nil }
@@ -57,6 +64,7 @@ enum Act {
             self = .write(side, words.replacingOccurrences(of: "\\n", with: "\n"))
         case "clear": self = .clear
         case "see": self = .see
+        case "strong": self = .strong
         case "ask" where !arg.isEmpty: self = .ask(arg)
         case "done": self = .done(arg)
         case "ignore": self = .ignore
@@ -101,17 +109,23 @@ enum Hands {
     private static var began = Date.distantPast, lastMouse = Date.distantPast
     static func begin() { began = Date() }
     /// The tests float their own window and must not take the front from the user.
-    static var testing = false
+    static var testing = Screen.test != nil
 
     /// True if the person at the Mac typed or clicked in the last `s` seconds, not counting our own clicks.
     static func userActive(_ s: Double) -> Bool {
+        let now = Date(), last = userLast()
+        return last > began.addingTimeInterval(0.2) && now.timeIntervalSince(last) < s
+    }
+    /// When the person last typed or clicked. The tests say so themselves.
+    static func userLast() -> Date {
+        if let touched { return touched }
         let now = Date()
         let typed = now.addingTimeInterval(-CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .keyDown))
         let clicked = now.addingTimeInterval(-CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .leftMouseDown))
         let mine = abs(clicked.timeIntervalSince(lastMouse)) < 0.15
-        let last = mine ? typed : max(typed, clicked)
-        return last > began.addingTimeInterval(0.2) && now.timeIntervalSince(last) < s
+        return mine ? typed : max(typed, clicked)
     }
+    static var touched: Date?
 
     /// Which app to work on: the one we were in, unless our own action brought another one forward.
     static func target(_ old: NSRunningApplication?) -> NSRunningApplication? {
@@ -344,7 +358,8 @@ enum Hands {
         // Long text goes in bundles, which text fields accept. Everything else is one key at a time, like a person.
         let bundle = text.utf16.count > 160 ? 20 : 1
         for (i, line) in text.components(separatedBy: "\n").enumerated() {
-            if i > 0 { tap(CGKeyCode(kVK_Return), [], pid) }
+            // A web page needs a moment to take in the text, or Return sends an empty field.
+            if i > 0 { usleep(90_000); tap(CGKeyCode(kVK_Return), [], pid) }
             var run = "", code: CGKeyCode = 0
             var flags: CGEventFlags = []
             func flush() {
@@ -507,6 +522,23 @@ enum Apps {
             ?? all.filter { $0.key.contains(key) }.min { $0.key.count < $1.key.count }?.value
     }
 
+    /// Apps that sound like it: "bamboo studio" is BambuStudio.
+    static func close(_ name: String) -> [String] {
+        func bare(_ s: String) -> [Character] { s.lowercased().filter { $0.isLetter || $0.isNumber } }
+        let a = bare(name)
+        guard a.count > 3 else { return [] }
+        return all.values.map { $0.deletingPathExtension().lastPathComponent }.map { n in
+            let b = bare(n)
+            var row = Array(0...b.count)
+            for (i, x) in a.enumerated() {
+                var next = [i + 1]
+                for (j, y) in b.enumerated() { next.append(min(row[j + 1] + 1, next[j] + 1, row[j] + (x == y ? 0 : 1))) }
+                row = next
+            }
+            return (n, row[b.count])
+        }.filter { $0.1 <= max(1, a.count / 4) }.sorted { $0.1 < $1.1 }.prefix(3).map(\.0)
+    }
+
     /// "open safari" needs no model at all.
     static func instant(_ goal: String) -> String? {
         let g = goal.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: " .!?"))
@@ -548,7 +580,8 @@ enum Apps {
             let s = w.contains("://") || w.hasPrefix("mailto:") ? w : "https://" + w
             guard w.contains("."), !w.contains(" ") || w.contains("://"), let u = URL(string: s) ?? URL(string: s.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed) ?? ""),
                   ["http", "https", "mailto", "x-apple.systempreferences"].contains(u.scheme?.lowercased() ?? "") else {
-                throw Miss("no app or page called \(w)")
+                let near = close(w)
+                throw Miss("no app or page called \(w)" + (near.isEmpty ? "" : ". Closest on this Mac: \(near.joined(separator: ", "))"))
             }
             if let browser {
                 guard u.scheme?.hasPrefix("http") == true else { throw Miss("only web pages can be opened in a chosen browser") }

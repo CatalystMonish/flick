@@ -24,13 +24,27 @@ struct Snapshot {
     let busy: Bool
     let ms: Int
 
+    var at = Date()
+
     var pid: pid_t { app.processIdentifier }
+    var tabs: Int { items.lazy.filter { $0.role == "tab" }.count }
+    /// The page this was is no longer in front: closed, or another tab was chosen.
+    func gone(_ now: Snapshot) -> Bool {
+        guard !url.isEmpty, pid == now.pid else { return false }
+        return Agent.host(url) != Agent.host(now.url) || (now.tabs < tabs && url != now.url)
+    }
     subscript(id: Int) -> Item? { id >= 1 && id <= items.count ? items[id - 1] : nil }
     func contains(_ s: String) -> Bool { text.range(of: s, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
 }
 
 enum Screen {
+    /// The tests put their own window here.
+    static var pretend: (() -> Snapshot)?
+    /// FLICK_FRONT is an app's process number. Tests work on that app wherever it is, and leave the user's screen alone.
+    static let test = ProcessInfo.processInfo.environment["FLICK_FRONT"].flatMap(Int32.init).flatMap(NSRunningApplication.init)
     static func front() -> NSRunningApplication? {
+        if let test { return test }
+        if pretend != nil { return .current }
         let me = ProcessInfo.processInfo.processIdentifier
         if let a = NSWorkspace.shared.frontmostApplication, a.processIdentifier != me { return a }
         return NSWorkspace.shared.menuBarOwningApplication
@@ -49,6 +63,7 @@ enum Screen {
     static let browsers = Set(NSWorkspace.shared.urlsForApplications(toOpen: URL(string: "https://example.com")!).map(\.standardizedFileURL))
 
     static func read(_ app: NSRunningApplication) -> Snapshot {
+        if let pretend { return pretend() }
         var r = Reader(app: app)
         return r.read()
     }

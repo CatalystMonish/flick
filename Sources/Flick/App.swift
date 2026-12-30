@@ -30,21 +30,23 @@ final class Flick: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var keys = HotKeys()
     private var pressed: Date?
     private var hearing = false
-    private var job: Task<Void, Never>?
+    /// Steps taken while the user is still speaking, and the app that was in front when they began.
+    private var early = Early(), front: String?, hold: Task<Void, Never>?
+    private var job: Task<Void, Never>? { didSet { voice.busy = job != nil } }
     private var hide: Task<Void, Never>?
     private var answer: ((String?) -> Void)?
     // Always listening
     private var free = false, quiet = false
     private var gate = Gate()
-    private var lastTap = Date.distantPast, answered = Date.distantPast, called = Date.distantPast
+    private var lastTap = Date.distantPast, answered = Date.distantPast, called = Date.distantPast, askedAt = Date.distantPast
     private let prefs = Claude.prefs
 
     private var optionKey: Bool { prefs.bool(forKey: "optionSpace") }
     private var hotkey: String { optionKey ? "⌥ Space" : "⌃ Space" }
 
     func applicationDidFinishLaunching(_: Notification) {
-        prefs.register(defaults: ["speed": Claude.Speed.balanced.rawValue, "guarded": true])
-        agent.speed = Claude.Speed(rawValue: prefs.string(forKey: "speed") ?? "") ?? .balanced
+        prefs.register(defaults: ["speed": Claude.Speed.auto.rawValue, "guarded": true])
+        agent.speed = Claude.Speed(rawValue: prefs.string(forKey: "speed") ?? "") ?? .auto
         agent.guarded = prefs.bool(forKey: "guarded")
         gate.all = !prefs.bool(forKey: "named"); model.all = gate.all
         panel = PillPanel(PillView(m: model) { [weak self] in self?.submit() })
@@ -70,6 +72,7 @@ final class Flick: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSApp.mainMenu = menu()
         keys.handler = { [weak self] k, down in self?.key(k, down) }
         bindMain()
+        voice.along.onText = { t in Task { @MainActor [weak self] in self?.partial(t) } }
         voice.warm()
         Task {
             if !prefs.bool(forKey: "welcomed") { openSetup(); return }
@@ -126,6 +129,7 @@ final class Flick: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         stop()
         pressed = Date()
+        early = Early(); agent.dropEarly()
         agent.prepare()
         hearing = false
         if micReady {
@@ -154,7 +158,7 @@ final class Flick: NSObject, NSApplicationDelegate, NSWindowDelegate {
         job = Task {
             let said = await voice.stop()
             guard !Task.isCancelled else { return }
-            if said.isEmpty { agent.cancelPrepare(); show(.failed, "I didn't hear anything."); fade(1.6); job = nil } else { start(said) }
+            if said.isEmpty { agent.cancelPrepare(); show(.failed, "I didn't hear anything."); fade(1.6); job = nil } else { start(said, also: voice.second(said)) }
         }
     }
 
@@ -178,7 +182,7 @@ final class Flick: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func hearRoom() -> Bool {
         do {
-            try voice.listen(start: {}, heard: { t, loud, held in Task { @MainActor [weak self] in self?.heard(t, loud, held) } })
+            try voice.listen(start: {}, heard: { t, also, loud, held, at in Task { @MainActor [weak self] in self?.heard(t, also, loud, held, at) } })
             return true
         } catch { show(.failed, (error as? Miss)?.why ?? "The microphone didn't start: \(error.localizedDescription)"); fade(5); return false }
     }
@@ -194,29 +198,73 @@ final class Flick: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    private func heard(_ text: String, _ loud: Float, _ held: Bool) {
+    // MARK: While the user is still speaking
+
+    private func partial(_ t: String) {
+        guard free || hearing, !t.isEmpty else { return }
+        hold?.cancel()
+        // Unchanged for this long: the user has paused, so the last part counts as finished too.
+        hold = Task { try? await Task.sleep(for: .milliseconds(380)); if !Task.isCancelled { words(t, still: true) } }
+        words(t, still: false)
+    }
+
+    private func words(_ t: String, still: Bool) {
+        let mine = gate.all || hearing || Gate.unname(t) != nil
+        if job != nil, !hearing {
+            // Saying stop has to work through music and game sounds, where a sentence never seems to end.
+            if still, Gate.stops(t) { voice.forget(); halt(); return }
+            if mine, t.contains(" ") { agent.quiet() }
+            return
+        }
+        guard mine, answer == nil, setup?.isVisible != true else { return }
+        if early.fired.isEmpty, !early.asked {
+            front = Screen.front()?.bundleURL?.deletingPathExtension().lastPathComponent
+            // "Only use Crest for the web": then a page never opens early in another browser just because that one is in front.
+            let rules = Memory().facts.map(\.text).filter { $0.localizedCaseInsensitiveContains("browser") }
+            if let f = front, !rules.isEmpty, !rules.contains(where: { $0.contains(f) }) { front = nil }
+        }
+        for s in early.feed(t, front: front, still: still) {
+            // The user names the app, so a rule about it can wait: opening it hurts nobody, and Claude reads the rules next.
+            agent.early(s.line)
+            show(.working, s.says)
+        }
+        agent.brace(t)
+        if early.wantsClaude(t, front: front) { agent.headStart(t) }
+    }
+
+    private func halt() { stop(); agent.standby(); Pointer.shared.leave(); show(.done, "Stopped."); fade(1.2) }
+
+    private func heard(_ text: String, _ also: String, _ loud: Float, _ held: Bool, _ at: Date) {
         guard free else { return }
-        let asked: Gate.Moment? = answer == nil ? nil : model.phase == .asking(yesNo: true) ? .confirming : .asking
+        hold?.cancel()
+        // Said before the question was on the screen, so it can't be the answer to it.
+        let early = answer != nil && at < askedAt
+        let asked: Gate.Moment? = answer == nil || early ? nil : model.phase == .asking(yesNo: true) ? .confirming : .asking
         let now = asked ?? (job != nil ? .working : Date().timeIntervalSince(answered) < 10 ? .justAnswered : .idle)
         let direct = held || Date().timeIntervalSince(called) < 6
         called = .distantPast
-        switch gate.judge(text, loud: loud, held: direct, now) {
+        let took = gate.judge(text, loud: loud, held: direct, now)
+        Heard.note(text, "\(now)\(early ? ", before the question" : "") -> \("\(took)".prefix { $0 != "(" })")
+        switch took {
         case .command(let c):
-            guard job != nil else { start(c); return }
-            agent.steer(c)
+            guard job != nil else { start(c, also: also); return }
+            agent.steer(c, also: also)
+            if early { return }
             // New orders while a yes or no is on screen also answer it.
             if let a = answer { a(nil) }
             show(.working, c)
-        case .maybe(let c): if job != nil { agent.steer(c, sure: false) } else { start(c, overheard: true) }
-        case .answer(let a): answer?(a)
+        case .maybe(let c): if job != nil { agent.steer(c, sure: false) } else { start(c, also: also, overheard: true) }
+        case .answer(let a): answer?(direct || a.hasPrefix("(") ? a : "(by voice, ask again if it doesn't fit the question) " + a)
         case .yes: answer?("yes")
         case .no: answer?(nil)
-        case .stop: if job != nil { stop(); agent.standby(); Pointer.shared.leave(); show(.done, "Stopped."); fade(1.2) } else { home() }
+        case .stop: if job != nil { halt() } else { forgetEarly(); home() }
         case .sleep: stop(); setFree(false)
         case .awake: called = Date(); if job == nil { show(.listening, "Yes?"); hide = Task { try? await Task.sleep(for: .seconds(6)); if !Task.isCancelled, model.phase == .listening { home() } } }
-        case .ignore: if model.phase == .hearing || model.phase == .listening { home() }
+        case .ignore: forgetEarly(); if model.phase == .hearing || model.phase == .listening { home() }
         }
     }
+
+    private func forgetEarly() { if job == nil, !early.fired.isEmpty || early.asked { agent.dropEarly() }; early = Early() }
 
     /// Where the pill goes when there is nothing to say.
     private func home() { show(free ? .idle : .hidden, "") }
@@ -236,7 +284,13 @@ final class Flick: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if t.isEmpty { dismiss() } else { start(t) }
     }
 
-    private func start(_ goal: String, overheard: Bool = false) {
+    private func start(_ goal: String, also: String = "", overheard: Bool = false) {
+        hold?.cancel()
+        let ran = early.fired
+        early = Early()
+        // "Open Chrome and go to weather.com" is finished by now. There is nothing left to ask Claude.
+        let known = ran.last.flatMap { l in Early.covers(goal, ran, front: front) ? l.says.replacingOccurrences(of: "Opening", with: "Opened").replacingOccurrences(of: "Scrolling", with: "Scrolled") + "." : nil }
+        agent.second = also
         if !Ink.shared.empty, Ink.clears(goal) { Ink.shared.clear(); show(.done, "Cleared."); fade(1.2); return }
         model.began = Date()
         quiet = overheard
@@ -244,7 +298,7 @@ final class Flick: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if !overheard { show(.working, goal) }
             defer { if free, !Task.isCancelled { agent.standby() }; Pointer.shared.leave() }
             do {
-                let r = try await agent.run(goal, overheard: overheard)
+                let r = try await agent.run(goal, overheard: overheard, known: known)
                 guard !Task.isCancelled else { return }
                 job = nil
                 guard let r else { return }
@@ -268,6 +322,7 @@ final class Flick: NSObject, NSApplicationDelegate, NSWindowDelegate {
         model.draft = ""
         show(.asking(yesNo: yesNo), q)
         if yesNo { keys.on(.enter, kVK_Return, 0) }
+        askedAt = Date()
         let r: String? = await withCheckedContinuation { c in
             answer = { [weak self] v in self?.answer = nil; c.resume(returning: v) }
         }
@@ -496,7 +551,8 @@ enum CLI {
                 print("== \(s.items.count) items, \(s.text.count) characters, \(s.ms) ms")
             case "--hear":
                 let v = Voice()
-                for f in rest { let t = Date(); let s = await v.hear(file: f); print("\(Int(Date().timeIntervalSince(t) * 1000)) ms  \(s)") }
+                if let q = ProcessInfo.processInfo.environment["FLICK_SURE"].flatMap(Double.init) { Voice.enough = q; Voice.quickly = q <= 1 }
+                for f in rest { let t = Date(); let s = await v.hear(file: f); print("\(Int(Date().timeIntervalSince(t) * 1000)) ms  \(s)\(ProcessInfo.processInfo.environment["FLICK_SURE"] == nil ? "" : String(format: "\t%.2f", v.sure))") }
                 v.shutdown()
             case "--show":
                 // Draws each state of the pill, for checking the design.
@@ -568,7 +624,7 @@ enum CLI {
                 v.onLevel = { x in Task { @MainActor in n += 1; top = max(top, x); m.level(x) } }
                 if !rest.contains("nopill") { m.phase = .idle; p.show(typing: false) }
                 var line = ""
-                do { try v.listen(shared: !rest.contains("plain"), start: { Task { @MainActor in starts += 1 } }, heard: { _, _, _ in Task { @MainActor in ends += 1 } })
+                do { try v.listen(shared: !rest.contains("plain"), start: { Task { @MainActor in starts += 1 } }, heard: { _, _, _, _, _ in Task { @MainActor in ends += 1 } })
                     try? await Task.sleep(for: .seconds(3)); let a = clock(); try? await Task.sleep(for: .seconds(5))
                     let spent = Double(clock() - a) / Double(CLOCKS_PER_SEC), use = Int(spent / 6 * 100)
                     line = "microphone running \(v.running), \(n) chunks in 8 s, loudest \(top), speech began \(starts) and ended \(ends) times, processor use \(use)% of one core"
@@ -618,7 +674,7 @@ enum CLI {
                 }
                 NSStatusBar.system.removeStatusItem(it)
                 for live in [false, true] { try? NSBitmapImageRep(data: Look.glyph(live: live).tiffRepresentation!)?.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(rest[0])/glyph\(live ? 1 : 0).png")) }
-            case "--check": Check.rules()
+            case "--check": Check.rules(); await Check.tasks(); Check.report()
             case "--ink": await Check.ink(rest[0])
             case "--hands": await Check.hands(rest)
             case "--tour": await Check.tour(rest[0], Array(rest.dropFirst()))
@@ -626,8 +682,57 @@ enum CLI {
             case "--film": await Check.film(rest[0])
             case "--demo": await Check.demo(rest[0])
             case "--hum": try? Hum.write(URL(fileURLWithPath: rest[0]))
+            case "--talk":
+                // Plays recordings to the always listening part in real time, without a microphone.
+                let v = Voice(); v.warm(); _ = await v.hear(samples: [Float](repeating: 0, count: 16000))
+                v.busy = ProcessInfo.processInfo.environment["FLICK_BUSY"] != nil
+                v.write(); try? await Task.sleep(for: .seconds(1.5))
+                final class Zero: @unchecked Sendable { var at = Date() }
+                let zero = Zero()
+                if ProcessInfo.processInfo.environment["FLICK_WORDS"] != nil { v.along.onText = { print(String(format: "  %5.2f s      %@", Date().timeIntervalSince(zero.at), $0)) } }
+                for f in rest {
+                    let s = Voice.samples(f), take = v.take({}) { t, also, _, _, _ in if !t.isEmpty { print(String(format: "  %5.2f s  “%@”%@", Date().timeIntervalSince(zero.at), t, also.isEmpty ? "" : "   (or “\(also)”)")) } }
+                    print((f as NSString).lastPathComponent, String(format: "%.2f s long", Double(s.count) / 16000)); zero.at = Date()
+                    for i in stride(from: 0, to: s.count, by: 320) { take(Array(s[i..<min(i + 320, s.count)])); try? await Task.sleep(for: .milliseconds(20)) }
+                    try? await Task.sleep(for: .seconds(2.5))
+                }
+                v.shutdown()
+            case "--close": for w in rest { print(w, "->", Apps.close(w)) }
+            case "--names": print(Names.list().joined(separator: ", "))
             case "--words": for p in rest { await Check.words(p) }
             case "--where": for w in rest { let (p, b) = Apps.split(w); print("\(w)  ->  \(p)  with  \(b?.lastPathComponent ?? "the default")") }
+            case "--rehearse":
+                // Plays a recording into the whole of it: the live words, the early steps, Claude and the steps, with a clock. --auto uses both models.
+                let v = Voice(), a = Agent(), t0 = Date(); v.warm(); _ = await v.hear(samples: [Float](repeating: 0, count: 16000))
+                a.speed = rest.contains("--haiku") ? .fast : .auto; a.guarded = true
+                a.onAsk = { q, _ in print("ASK \(q)"); return nil }
+                a.standby(); v.write(); try? await Task.sleep(for: .seconds(2.5))
+                for f in rest where !f.hasPrefix("--") {
+                    var early = Early(), front: String?, said = "", also = "", ended = false; var hold: Task<Void, Never>?
+                    let zero = Date(); _ = t0
+                    let clock = { String(format: "%6.2f s  ", Date().timeIntervalSince(zero)) }
+                    a.log = { l in if !l.hasPrefix("turn") { print(clock() + l) } }
+                    @MainActor func words(_ t: String, _ still: Bool) {
+                        guard !ended else { return }
+                        if early.fired.isEmpty, !early.asked { front = Screen.front()?.bundleURL?.deletingPathExtension().lastPathComponent }
+                        for s in early.feed(t, front: front, still: still) { print(clock() + "“\(t)” -> \(s.line)"); a.early(s.line) }
+                        a.brace(t)
+                        if early.wantsClaude(t, front: front) { print(clock() + "“\(t)” -> head start"); a.headStart(t) }
+                    }
+                    v.along.onText = { t in Task { @MainActor in hold?.cancel(); words(t, false); hold = Task { try? await Task.sleep(for: .milliseconds(380)); if !Task.isCancelled { words(t, true) } } } }
+                    let s = Voice.samples(f), take = v.take({}) { t, o, _, _, _ in Task { @MainActor in if !t.isEmpty, said.isEmpty { said = t; also = o } } }
+                    // Where the voice really ends in the recording
+                    let end = Double((s.lastIndex { abs($0) > 0.02 } ?? s.count)) / 16000
+                    for i in stride(from: 0, to: s.count + 32000, by: 320) { take(i < s.count ? Array(s[i..<min(i + 320, s.count)]) : [Float](repeating: 0.0005, count: 320)); try? await Task.sleep(until: .now + .seconds(max(0, Double(i + 320) / 16000 - Date().timeIntervalSince(zero)))); if !said.isEmpty { break } }
+                    while said.isEmpty, Date().timeIntervalSince(zero) < end + 8 { try? await Task.sleep(for: .milliseconds(20)) }
+                    ended = true; hold?.cancel()
+                    print(clock() + "YOU STOPPED at \(String(format: "%.2f", end)). Final: “\(said)”\(also.isEmpty ? "" : " or “\(also)”")")
+                    let known = Early.covers(Gate.unname(said) ?? said, early.fired, front: front) ? early.fired.last?.says : nil
+                    a.second = also
+                    if rest.contains("--words") { a.dropEarly(); continue }
+                    do { print(clock() + "RESULT", try await a.run(Gate.unname(said) ?? said, known: known) ?? "(ignored)") } catch { print(clock() + "ERROR", (error as? Miss)?.why ?? "\(error)") }
+                }
+                a.cancelPrepare(); v.along.close(); v.shutdown()
             case "--dry":
                 // Shows what Claude would do and save for each goal, without doing or saving anything.
                 await withTaskGroup(of: String.self) { g in
